@@ -1,0 +1,124 @@
+---
+- name: Configure GCP instances with monitoring, security, and services
+  hosts: gcp_instances
+  become: true
+  vars:
+    gcp_project: "kkgcplabs01-022"
+    ssh_private_key_secret: "ssh-private-key"
+  tasks:
+    - name: Retrieve SSH private key from GCP Secret Manager
+      gcp_secret_manager_secret_version:
+        project: "{{ gcp_project }}"
+        secret: "{{ ssh_private_key_secret }}"
+        version: "latest"
+      register: ssh_key
+      delegate_to: localhost
+      run_once: true
+
+    - name: Save SSH private key locally
+      copy:
+        content: "{{ ssh_key.data }}"
+        dest: "~/.ssh/id_rsa"
+        mode: '0600'
+      delegate_to: localhost
+      run_once: true
+
+    - name: Update package list
+      apt:
+        update_cache: yes
+      when: ansible_os_family == "Debian"
+
+    - name: Upgrade all packages
+      apt:
+        upgrade: dist
+        autoremove: yes
+        autoclean: yes
+      when: ansible_os_family == "Debian"
+
+    - name: Install essential packages
+      apt:
+        name:
+          - curl
+          - wget
+          - vim
+          - htop
+          - ufw
+        state: present
+      when: ansible_os_family == "Debian"
+
+    - name: Configure UFW firewall
+      ufw:
+        rule: allow
+        port: "22"
+        proto: tcp
+      when: ansible_os_family == "Debian"
+
+    - name: Enable UFW
+      ufw:
+        state: enabled
+      when: ansible_os_family == "Debian"
+
+    - name: Install Nginx
+      apt:
+        name: nginx
+        state: present
+      when: ansible_os_family == "Debian"
+
+    - name: Start and enable Nginx
+      service:
+        name: nginx
+        state: started
+        enabled: yes
+      when: ansible_os_family == "Debian"
+
+    - name: Install Google Cloud Ops Agent
+      shell: curl -sSO https://dl.google.com/cloudagents/add-google-cloud-ops-agent-repo.sh && sudo bash add-google-cloud-ops-agent-repo.sh --also-install
+      when: ansible_os_family == "Debian"
+
+    - name: Configure Ops Agent for custom metrics
+      copy:
+        content: |
+          logging:
+            receivers:
+              nginx_access:
+                type: files
+                include_paths:
+                  - /var/log/nginx/access.log
+                record_log_file_path: true
+            service:
+              pipelines:
+                nginx_pipeline:
+                  receivers: [nginx_access]
+        dest: /etc/google-cloud-ops-agent/config.yaml
+      notify: Restart Ops Agent
+      when: ansible_os_family == "Debian"
+
+    - name: Create a custom index.html
+      copy:
+        content: "<h1>Hello from {{ inventory_hostname }} - {{ ansible_default_ipv4.address }}</h1><p>Environment: {{ env | default('prod') }}</p>"
+        dest: /var/www/html/index.html
+      when: ansible_os_family == "Debian"
+
+    - name: Set up log rotation for Nginx
+      copy:
+        content: |
+          /var/log/nginx/*.log {
+              daily
+              missingok
+              rotate 52
+              compress
+              delaycompress
+              notifempty
+              create 644 www-data adm
+              postrotate
+                  systemctl reload nginx
+              endscript
+          }
+        dest: /etc/logrotate.d/nginx
+      when: ansible_os_family == "Debian"
+
+  handlers:
+    - name: Restart Ops Agent
+      service:
+        name: google-cloud-ops-agent
+        state: restarted

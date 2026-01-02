@@ -1,0 +1,15 @@
+plugin: gcp_compute
+projects:
+  - kkgcplabs01-022
+regions:
+  - us-central1
+filters:
+  - machineType = e2-medium
+  - status = RUNNING
+service_account_file: /mnt/c/Users/kisho/.gcp/sa-key.json  # Update with actual path
+auth_kind: serviceaccount
+keyed_groups:
+  - key: zone
+    prefix: zone
+  - key: labels.env
+    prefix: env
